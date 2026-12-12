@@ -98,6 +98,14 @@
             <label for="ftDateInput">Journey Date (Optional)</label>
             <input type="date" id="ftDateInput" />
           </div>
+          <div class="input-group">
+            <label for="ftMaxTrains">Max Trains</label>
+            <select id="ftMaxTrains">
+              <option value="3" selected>Up to 3 Trains</option>
+              <option value="4">Up to 4 Trains</option>
+              <option value="5">Up to 5 Trains</option>
+            </select>
+          </div>
           <div class="input-group btn-group">
             <button id="ftSearchBtn" class="btn-secondary">Find Trains</button>
           </div>
@@ -194,6 +202,6 @@
   </a>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="app.js?v=40"></script>
+  <script src="app.js?v=43"></script>
 </body>
 </html>

@@ -367,7 +367,7 @@
     `;
   }
 
-  function initRouteMap(containerId, stripId, fitBtnId, mapStops) {
+  function initRouteMap(containerId, stripId, fitBtnId, mapStops, options = {}) {
     if (state.activeRouteMap) {
       state.activeRouteMap.remove();
       state.activeRouteMap = null;
@@ -439,14 +439,16 @@
       attribution: '&copy; OpenStreetMap contributors',
     }).addTo(map);
 
+    const routeColor = options.routeColor || '#1d4ed8';
+    const stopColor = options.routeColor || '#2563eb';
     const latLngs = validStops.map((s) => [s.lat, s.lng]);
-    const poly = L.polyline(latLngs, { color: '#1d4ed8', weight: 4, opacity: 0.85 }).addTo(map);
+    const poly = L.polyline(latLngs, { color: routeColor, weight: 4, opacity: 0.85 }).addTo(map);
 
     const markers = [];
     validStops.forEach((s, idx) => {
       const isFirst = idx === 0;
       const isLast = idx === validStops.length - 1;
-      const color = isFirst ? '#16a34a' : isLast ? '#dc2626' : '#2563eb';
+      const color = isFirst ? '#16a34a' : isLast ? '#dc2626' : stopColor;
 
       const marker = L.circleMarker([s.lat, s.lng], {
         radius: isFirst || isLast ? 8 : (s.isStop === false ? 3.5 : 6),
@@ -1352,6 +1354,270 @@
     return results.slice(0, 12);
   }
 
+  function getStationTrainIndex() {
+    if (state.stationTrainIndex) return state.stationTrainIndex;
+    const idxMap = new Map();
+    for (const [tno, route] of Object.entries(state.intercityRoutes)) {
+      const stops = route.stops || [];
+      const mask = route.running_days_int || 127;
+      for (let i = 0; i < stops.length; i++) {
+        const st = stops[i];
+        if (!(i === 0 || i === stops.length - 1 || st.halt_mins > 0)) continue;
+        const c = (st.station_code || '').toUpperCase();
+        if (!c) continue;
+        let arr = idxMap.get(c);
+        if (!arr) { arr = []; idxMap.set(c, arr); }
+        arr.push({ tno, idx: i, st, mask, stops });
+      }
+    }
+    state.stationTrainIndex = idxMap;
+    return idxMap;
+  }
+
+  function findMultiHopConnections(fromCodes, toCodes, trainMap, selectedWeekday = null, targetLegs = 4) {
+    if (targetLegs < 4) return [];
+    const stIndex = getStationTrainIndex();
+    const leg1ByHub = new Map();
+    const lastLegByHub = new Map();
+
+    for (const [tno, route] of Object.entries(state.intercityRoutes)) {
+      const stops = route.stops || [];
+      const mask = route.running_days_int || 127;
+
+      let fromStop = null;
+      for (let i = 0; i < stops.length; i++) {
+        const st = stops[i];
+        if (!(i === 0 || i === stops.length - 1 || st.halt_mins > 0)) continue;
+        const c = (st.station_code || '').toUpperCase();
+        if (!fromStop && fromCodes.has(c)) {
+          if (selectedWeekday !== null) {
+            const reqOrigin = (selectedWeekday - (st.day - 1) + 70) % 7;
+            if (!(mask & (1 << reqOrigin))) break;
+          }
+          fromStop = st;
+        } else if (fromStop && !toCodes.has(c)) {
+          let arr = leg1ByHub.get(c);
+          if (!arr) { arr = []; leg1ByHub.set(c, arr); }
+          if (arr.length < 4) {
+            arr.push({
+              train_no: tno,
+              fromStop,
+              toStop: st,
+              arrMin: timeStrToMins(st.arr_time),
+              mask,
+              dist: Math.max(0, st.distance_km - fromStop.distance_km),
+            });
+          }
+        }
+      }
+
+      let toStop = null;
+      let toIdx = -1;
+      for (let i = stops.length - 1; i >= 0; i--) {
+        const st = stops[i];
+        if (!(i === 0 || i === stops.length - 1 || st.halt_mins > 0)) continue;
+        const c = (st.station_code || '').toUpperCase();
+        if (toCodes.has(c)) { toIdx = i; toStop = st; break; }
+      }
+      if (toIdx > 0 && toStop) {
+        for (let i = 0; i < toIdx; i++) {
+          const st = stops[i];
+          if (!(i === 0 || st.halt_mins > 0)) continue;
+          const c = (st.station_code || '').toUpperCase();
+          if (fromCodes.has(c)) continue;
+          let arr = lastLegByHub.get(c);
+          if (!arr) { arr = []; lastLegByHub.set(c, arr); }
+          if (arr.length < 4) {
+            arr.push({
+              train_no: tno,
+              fromStop: st,
+              toStop,
+              depMin: timeStrToMins(st.dep_time),
+              mask,
+              dist: Math.max(0, toStop.distance_km - st.distance_km),
+            });
+          }
+        }
+      }
+    }
+
+    // Seed frontier with Leg 1 chains
+    let frontier = [];
+    for (const [hubCode, legs1] of leg1ByHub.entries()) {
+      for (const l1 of legs1) {
+        const validDays = [];
+        for (let wd = 0; wd < 7; wd++) {
+          if (selectedWeekday !== null && wd !== selectedWeekday) continue;
+          const origWd = (wd - (l1.fromStop.day - 1) + 70) % 7;
+          if (l1.mask & (1 << origWd)) validDays.push(wd);
+        }
+        if (!validDays.length) continue;
+        frontier.push({
+          legs: [l1],
+          waits: [],
+          hubs: [{ code: hubCode, name: l1.toStop.station_name }],
+          usedTrains: new Set([l1.train_no]),
+          usedHubs: new Set([hubCode]),
+          validDays,
+          totalDist: l1.dist,
+          totalWait: 0,
+          curCode: hubCode,
+          curArrMin: l1.arrMin,
+        });
+      }
+    }
+    frontier.sort((a, b) => a.totalDist - b.totalDist);
+    frontier = frontier.slice(0, 120);
+
+    const advanceChain = (chain, nextStopEntry, nextToStop, nextCode) => {
+      if (chain.usedTrains.has(nextStopEntry.tno) || chain.usedHubs.has(nextCode)) return null;
+      const depMin = timeStrToMins(nextStopEntry.st.dep_time);
+      const wait = (depMin - chain.curArrMin + 1440) % 1440;
+      if (wait < 30 || wait > 600) return null;
+
+      const prevLeg = chain.legs[chain.legs.length - 1];
+      const onPrev = depMin < chain.curArrMin ? 1 : 0;
+      const nextValidDays = [];
+      for (const bWd of chain.validDays) {
+        let curWd = bWd;
+        let ok = true;
+        for (let i = 0; i < chain.legs.length; i++) {
+          const lg = chain.legs[i];
+          const span = (lg.toStop.day - lg.fromStop.day + 70) % 7;
+          const arrWd = (curWd + span) % 7;
+          if (i < chain.legs.length - 1) {
+            const nDep = timeStrToMins(chain.legs[i + 1].fromStop.dep_time);
+            const cArr = timeStrToMins(lg.toStop.arr_time);
+            curWd = (arrWd + (nDep < cArr ? 1 : 0)) % 7;
+          } else {
+            curWd = (arrWd + onPrev) % 7;
+          }
+        }
+        const nextOrigWd = (curWd - (nextStopEntry.st.day - 1) + 70) % 7;
+        if (nextStopEntry.mask & (1 << nextOrigWd)) nextValidDays.push(bWd);
+      }
+      if (!nextValidDays.length) return null;
+
+      const dist = Math.max(0, nextToStop.distance_km - nextStopEntry.st.distance_km);
+      return {
+        legs: [...chain.legs, { train_no: nextStopEntry.tno, fromStop: nextStopEntry.st, toStop: nextToStop, arrMin: timeStrToMins(nextToStop.arr_time), mask: nextStopEntry.mask, dist }],
+        waits: [...chain.waits, wait],
+        hubs: [...chain.hubs, { code: nextCode, name: nextToStop.station_name }],
+        usedTrains: new Set([...chain.usedTrains, nextStopEntry.tno]),
+        usedHubs: new Set([...chain.usedHubs, nextCode]),
+        validDays: nextValidDays,
+        totalDist: chain.totalDist + dist,
+        totalWait: chain.totalWait + wait,
+        curCode: nextCode,
+        curArrMin: timeStrToMins(nextToStop.arr_time),
+      };
+    };
+
+    // Expand intermediate hops: targetLegs - 2 hops
+    const midHops = targetLegs - 2;
+    for (let hop = 0; hop < midHops; hop++) {
+      const nextFrontier = [];
+      const isBeforeLast = hop === midHops - 1;
+      for (const chain of frontier) {
+        const candidates = stIndex.get(chain.curCode) || [];
+        let pushedForChain = 0;
+        for (const entry of candidates) {
+          if (chain.usedTrains.has(entry.tno)) continue;
+          const stops = entry.stops;
+          for (let j = entry.idx + 1; j < stops.length; j++) {
+            const st2 = stops[j];
+            if (!(j === stops.length - 1 || st2.halt_mins > 0)) continue;
+            const c2 = (st2.station_code || '').toUpperCase();
+            if (!c2 || fromCodes.has(c2) || toCodes.has(c2) || chain.usedHubs.has(c2)) continue;
+            if (isBeforeLast && !lastLegByHub.has(c2)) continue;
+            const nextC = advanceChain(chain, entry, st2, c2);
+            if (nextC) {
+              nextFrontier.push(nextC);
+              pushedForChain++;
+              if (pushedForChain >= 4) break;
+            }
+          }
+          if (pushedForChain >= 4 || nextFrontier.length >= 300) break;
+        }
+        if (nextFrontier.length >= 300) break;
+      }
+      nextFrontier.sort((a, b) => (a.totalDist + a.totalWait * 0.5) - (b.totalDist + b.totalWait * 0.5));
+      frontier = nextFrontier.slice(0, 140);
+      if (!frontier.length) return [];
+    }
+
+    // Match final leg (curCode -> To)
+    const results = [];
+    const seen = new Set();
+    for (const chain of frontier) {
+      const lastLegs = lastLegByHub.get(chain.curCode) || [];
+      for (const lastL of lastLegs) {
+        if (chain.usedTrains.has(lastL.train_no)) continue;
+        const waitLast = (lastL.depMin - chain.curArrMin + 1440) % 1440;
+        if (waitLast < 30 || waitLast > 600) continue;
+
+        const onPrev = lastL.depMin < chain.curArrMin ? 1 : 0;
+        const validBoardDays = [];
+        for (const bWd of chain.validDays) {
+          let curWd = bWd;
+          for (let i = 0; i < chain.legs.length; i++) {
+            const lg = chain.legs[i];
+            const span = (lg.toStop.day - lg.fromStop.day + 70) % 7;
+            const arrWd = (curWd + span) % 7;
+            if (i < chain.legs.length - 1) {
+              const nDep = timeStrToMins(chain.legs[i + 1].fromStop.dep_time);
+              const cArr = timeStrToMins(lg.toStop.arr_time);
+              curWd = (arrWd + (nDep < cArr ? 1 : 0)) % 7;
+            } else {
+              curWd = (arrWd + onPrev) % 7;
+            }
+          }
+          const lastOrig = (curWd - (lastL.fromStop.day - 1) + 70) % 7;
+          if (lastL.mask & (1 << lastOrig)) validBoardDays.push(bWd);
+        }
+        if (!validBoardDays.length) continue;
+
+        const allLegs = [...chain.legs, lastL];
+        const key = allLegs.map((l) => l.train_no).join('|');
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        const waits = [...chain.waits, waitLast];
+        const totalWait = chain.totalWait + waitLast;
+        const totalDist = chain.totalDist + lastL.dist;
+
+        results.push({
+          isMulti: true,
+          hubCode: chain.hubs[0].code,
+          hubName: chain.hubs[0].name,
+          hub2Code: chain.hubs[1]?.code || '',
+          hub2Name: chain.hubs[1]?.name || '',
+          hubs: chain.hubs,
+          waits,
+          layoverMins: totalWait,
+          matchedDays: validBoardDays.map((d) => DAY_NAMES[d]),
+          boardingWeekdays: validBoardDays,
+          totalDist,
+          legs: allLegs.map((l) => {
+            const tr = trainMap.get(l.train_no);
+            return {
+              train_no: l.train_no,
+              train_name: tr ? tr.train_name : l.train_no,
+              fromStop: l.fromStop,
+              toStop: l.toStop,
+              dist: l.dist,
+            };
+          }),
+        });
+        if (results.length >= 40) break;
+      }
+      if (results.length >= 40) break;
+    }
+
+    results.sort((a, b) => (a.totalDist + a.layoverMins * 0.5) - (b.totalDist + b.layoverMins * 0.5));
+    return results.slice(0, 10);
+  }
+
   function getConnectionSegmentStops(trainNo, fromCode, toCode) {
     const r = state.intercityRoutes[trainNo];
     if (!r || !r.stops) return [];
@@ -1386,7 +1652,7 @@
     if (!container || typeof L === 'undefined') return;
 
     const legs = conn.legs || [conn.leg1, conn.leg2];
-    const legColors = ['#2563eb', '#7c3aed', '#0d9488'];
+    const legColors = ['#2563eb', '#7c3aed', '#0d9488', '#d97706', '#db2777'];
     const segPoints = legs.map((lg) =>
       getConnectionSegmentStops(lg.train_no, lg.fromStop.station_code, lg.toStop.station_code)
         .filter((s) => typeof s.lat === 'number' && typeof s.lng === 'number' && (s.lat !== 0 || s.lng !== 0))
@@ -1486,7 +1752,7 @@
     for (let li = 0; li < legs.length - 1; li++) {
       const hCode = legs[li].toStop.station_code;
       const hName = legs[li].toStop.station_name;
-      const waitM = legs.length === 2 ? conn.layoverMins : (li === 0 ? conn.wait1 : conn.wait2);
+      const waitM = conn.waits ? conn.waits[li] : (legs.length === 2 ? conn.layoverMins : (li === 0 ? conn.wait1 : conn.wait2));
       const hubStn = state.stationByCode.get(hCode.toUpperCase());
       if (hubStn && typeof hubStn.lat === 'number' && typeof hubStn.lng === 'number') {
         L.circleMarker([hubStn.lat, hubStn.lng], { radius: 14, color: '#f59e0b', weight: 3, fillColor: '#fbbf24', fillOpacity: 0.3 }).addTo(map);
@@ -1592,6 +1858,8 @@
             <span><span class="map-dot" style="background:#f59e0b;"></span>Change Hub</span>
             <span><span class="map-dot" style="background:#7c3aed;"></span>Leg 2</span>
             ${legs.length > 2 ? `<span><span class="map-dot" style="background:#0d9488;"></span>Leg 3</span>` : ''}
+            ${legs.length > 3 ? `<span><span class="map-dot" style="background:#d97706;"></span>Leg 4</span>` : ''}
+            ${legs.length > 4 ? `<span><span class="map-dot" style="background:#db2777;"></span>Leg 5</span>` : ''}
             <span><span class="map-dot dest"></span>Destination (${escapeHtml(toCode)})</span>
           </div>
           <button class="chip" id="fitConnMapBtn">Fit Connection Route</button>
@@ -1673,12 +1941,15 @@
     }
 
     matches.sort((a, b) => a.fromStop.dep_time.localeCompare(b.fromStop.dep_time));
+    const maxTrains = Number($('ftMaxTrains')?.value || 3);
     const connections1 = findConnectingTrains(fromCodes, toCodes, trainMap, selectedWeekday);
     const connections2 = findTwoTransferConnections(fromCodes, toCodes, trainMap, selectedWeekday);
-    state.ftConnections = [...connections1, ...connections2];
+    const connections3 = maxTrains >= 4 ? findMultiHopConnections(fromCodes, toCodes, trainMap, selectedWeekday, 4) : [];
+    const connections4 = maxTrains >= 5 ? findMultiHopConnections(fromCodes, toCodes, trainMap, selectedWeekday, 5) : [];
+    state.ftConnections = [...connections1, ...connections2, ...connections3, ...connections4];
 
     const dayLabel = selectedWeekday !== null ? ` (${DAY_NAMES[selectedWeekday]})` : '';
-    $('ftResultCount').textContent = `${matches.length} direct · ${connections1.length + connections2.length} connecting${dayLabel}`;
+    $('ftResultCount').textContent = `${matches.length} direct · ${state.ftConnections.length} connecting${dayLabel}`;
 
     const slice = matches.slice(0, MAX_RENDER);
     if (!slice.length && !state.ftConnections.length) {
@@ -1761,7 +2032,42 @@
       `)
       .join('');
 
-    listEl.innerHTML = directHtml + connHeader + connHtml + conn2Header + conn2Html;
+    const renderExtraMultiSection = (list, offset, trainCount) => {
+      if (!list.length) return '';
+      const changes = trainCount - 1;
+      const hdr = `<div class="pane-header" style="border-top:1px solid rgba(255,255,255,0.5);"><span>Multi-Leg Connections (${changes} Changes · ${trainCount} Trains)</span><span class="hint">${list.length} options</span></div>`;
+      const cards = list.map((c, i) => {
+        const trainChain = c.legs.map((l) => escapeHtml(l.train_no)).join(' → ');
+        const hubNames = (c.hubs || []).map((h) => `${escapeHtml(h.name)} (${escapeHtml(h.code)})`).join(' → ');
+        const hubCodes = (c.hubs || []).map((h) => escapeHtml(h.code)).join(' → ');
+        const durMins = c.legs.reduce((a, l) => a + calcSegmentDuration(l.fromStop, l.toStop), 0) + c.layoverMins;
+        return `
+          <div class="result-item" data-conn-idx="${offset + i}">
+            <div class="item-top">
+              <span class="item-code">${trainChain}</span>
+              <span class="badge amber">Wait ${formatDurationMins(c.layoverMins)}</span>
+            </div>
+            <div class="item-title">Via ${hubNames}</div>
+            <div class="stop-sub">
+              ${escapeHtml(c.legs[0].fromStop.station_code)} (${escapeHtml(c.legs[0].fromStop.dep_time)}) → ${hubCodes} → ${escapeHtml(c.legs[c.legs.length - 1].toStop.station_code)} (${escapeHtml(c.legs[c.legs.length - 1].toStop.arr_time)})
+            </div>
+            <div class="item-meta">
+              <span class="badge purple">${changes} Changes</span>
+              <span class="badge green">${escapeHtml(c.matchedDays.length === 7 ? 'Daily' : c.matchedDays.join('·'))}</span>
+              <span class="badge">${formatDurationMins(durMins)} · ${c.totalDist.toFixed(1)} km</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+      return hdr + cards;
+    };
+
+    const conn3Offset = conn2Offset + connections2.length;
+    const conn4Offset = conn3Offset + connections3.length;
+
+    listEl.innerHTML = directHtml + connHeader + connHtml + conn2Header + conn2Html
+      + renderExtraMultiSection(connections3, conn3Offset, 4)
+      + renderExtraMultiSection(connections4, conn4Offset, 5);
   }
 
   $('ftResultsList').addEventListener('click', (e) => {
@@ -1774,6 +2080,7 @@
   $('ftFromInput').addEventListener('change', renderFromToResults);
   $('ftToInput').addEventListener('change', renderFromToResults);
   $('ftDateInput').addEventListener('change', renderFromToResults);
+  if ($('ftMaxTrains')) $('ftMaxTrains').addEventListener('change', renderFromToResults);
   $('swapFtBtn').addEventListener('click', () => {
     const tmp = $('ftFromInput').value;
     $('ftFromInput').value = $('ftToInput').value;
@@ -1863,6 +2170,49 @@
     return { running: true, label: 'In transit' };
   }
 
+  function getMetroLineColor(lineName) {
+    const n = (lineName || '').toLowerCase();
+    const palette = [
+      ['red', '#dc2626'],
+      ['yellow', '#ca8a04'],
+      ['blue', '#2563eb'],
+      ['green', '#16a34a'],
+      ['violet', '#7c3aed'],
+      ['purple', '#9333ea'],
+      ['pink', '#ec4899'],
+      ['magenta', '#c026d3'],
+      ['orange', '#ea580c'],
+      ['airport express', '#ea580c'],
+      ['aqua', '#0891b2'],
+      ['grey', '#64748b'],
+      ['gray', '#64748b'],
+      ['rapid metro', '#0284c7'],
+      ['kmrl', '#0d9488'],
+      ['line 2a', '#ca8a04'],
+      ['line 2b', '#ca8a04'],
+      ['line 3', '#0891b2'],
+      ['line 7', '#dc2626'],
+      ['line 9', '#dc2626'],
+      ['line 1', '#2563eb'],
+      ['navi line 1', '#0284c7'],
+    ];
+    const matched = [];
+    for (const [key, hex] of palette) {
+      if (n.includes(key) && !matched.includes(hex)) matched.push(hex);
+    }
+    if (!matched.length) return { primary: '#2563eb', colors: ['#2563eb'] };
+    return { primary: matched[0], colors: matched };
+  }
+
+  function renderMetroLineBadge(line) {
+    if (!line) return '';
+    const { primary, colors } = getMetroLineColor(line.name);
+    const dots = colors
+      .map((c) => `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${c};margin-right:4px;vertical-align:middle;box-shadow:0 0 0 1px rgba(255,255,255,0.8);"></span>`)
+      .join('');
+    return `<span class="badge" style="background:${primary}1f;color:${primary};border:1px solid ${primary}55;font-weight:700;">${dots}${escapeHtml(line.name)}</span>`;
+  }
+
   function renderLocalResults() {
     if (!state.local) return;
     const lineId = $('localLineSelect').value ? Number($('localLineSelect').value) : null;
@@ -1932,7 +2282,7 @@
             <div class="item-title">${escapeHtml(name)}</div>
             <div class="stop-sub">${escapeHtml(firstSt)} → ${escapeHtml(lastSt)} (${stops.length} stops)</div>
             <div class="item-meta">
-              ${line ? `<span class="badge blue">${escapeHtml(line.name)}</span>` : ''}
+              ${renderMetroLineBadge(line)}
               <span class="badge">${escapeHtml(status.label)}</span>
             </div>
           </div>
@@ -1998,35 +2348,92 @@
       })
       .join('');
 
-    $('localDetailPane').innerHTML = `
+    const pane = $('localDetailPane');
+    const prefix = 'local';
+    const prevTab = pane.querySelector('.detail-tab-btn.active')?.dataset.subtab || 'route';
+    const startTab = prevTab === 'map' ? 'map' : 'route';
+
+    pane.innerHTML = `
       <div class="detail-header">
         <div>
           <span class="item-code">${formatSecondsToHHMM(trip.start_time_seconds)}</span>
           <h2>${escapeHtml(name)}</h2>
         </div>
-        ${line ? `<span class="badge blue">${escapeHtml(line.name)}</span>` : ''}
-      </div>
-
-      <div class="live-banner ${status.running ? '' : 'not-running'}">
-        <div>
-          ${status.running ? '<span class="pulse-dot"></span>' : ''}
-          <strong>${status.running ? 'Estimated Live Position:' : 'Status:'}</strong>
-          ${escapeHtml(status.label)}
+        <div class="detail-header-right" style="flex-direction:row;align-items:center;flex-wrap:wrap;">
+          ${renderMetroLineBadge(line)}
+          <div class="detail-tabs" role="tablist">
+            <button class="detail-tab-btn ${startTab === 'route' ? 'active' : ''}" data-subtab="route" role="tab">1. Route &amp; Live Status</button>
+            <button class="detail-tab-btn ${startTab === 'map' ? 'active' : ''}" data-subtab="map" role="tab">2. Route on Map</button>
+          </div>
         </div>
-        <span>Ref Time: ${formatSecondsToHHMM(refSec)}</span>
       </div>
 
-      <div class="detail-grid">
-        <div class="kv-box"><div class="kv-label">Running Days</div><div class="kv-val">${escapeHtml(runningDays)}</div></div>
-        <div class="kv-box"><div class="kv-label">Total Stops</div><div class="kv-val">${stops.length}</div></div>
-        <div class="kv-box"><div class="kv-label">Route Distance</div><div class="kv-val">${totalDistKm} km</div></div>
+      <div id="${prefix}-subtab-route" class="detail-tab-panel ${startTab === 'route' ? 'active' : ''}">
+        <div class="live-banner ${status.running ? '' : 'not-running'}">
+          <div>
+            ${status.running ? '<span class="pulse-dot"></span>' : ''}
+            <strong>${status.running ? 'Estimated Live Position:' : 'Status:'}</strong>
+            ${escapeHtml(status.label)}
+          </div>
+          <span>Ref Time: ${formatSecondsToHHMM(refSec)}</span>
+        </div>
+
+        <div class="detail-grid">
+          <div class="kv-box"><div class="kv-label">Running Days</div><div class="kv-val">${escapeHtml(runningDays)}</div></div>
+          <div class="kv-box"><div class="kv-label">Total Stops</div><div class="kv-val">${stops.length}</div></div>
+          <div class="kv-box"><div class="kv-label">Route Distance</div><div class="kv-val">${totalDistKm} km</div></div>
+        </div>
+
+        <div class="timeline-section">
+          <h3>Route &amp; Stop Timeline</h3>
+          <ul class="timeline">${timelineHtml}</ul>
+        </div>
       </div>
 
-      <div class="timeline-section">
-        <h3>Route &amp; Stop Timeline</h3>
-        <ul class="timeline">${timelineHtml}</ul>
+      <div id="${prefix}-subtab-map" class="detail-tab-panel ${startTab === 'map' ? 'active' : ''}">
+        <div class="map-toolbar">
+          <div class="map-legend">
+            <span><span class="map-dot origin"></span>Origin</span>
+            <span><span class="map-dot stop" style="background:${line ? getMetroLineColor(line.name).primary : '#2563eb'};"></span>Stopping</span>
+            <span><span class="map-dot pass"></span>Non-stopping</span>
+            <span><span class="map-dot dest"></span>Destination</span>
+          </div>
+          <button class="chip" id="fitLocalMapBtn">Fit Full Route</button>
+        </div>
+        <div id="localRouteMap" class="route-map-box"></div>
       </div>
     `;
+
+    const mapStops = stops.map((st) => {
+      const stn = state.localStationMap.get(st.station_id);
+      const arr = formatSecondsToHHMM(trip.start_time_seconds + st.arr_time_offset);
+      const dep = formatSecondsToHHMM(trip.start_time_seconds + st.dep_time_offset);
+      const sName = getLocalStationName(st.station_id);
+      return {
+        seq: st.stop_seq,
+        code: stn ? (stn.code || '') : '',
+        name: sName,
+        lat: stn ? stn.lat : null,
+        lng: stn ? stn.lng : null,
+        platform: '',
+        isStop: Boolean(st.is_stopping),
+        timeText: arr === dep ? arr : `${arr} – ${dep}`,
+        distanceText: `${(st.distance / 100).toFixed(1)} km`,
+      };
+    });
+
+    const lineColor = line ? getMetroLineColor(line.name).primary : '#1d4ed8';
+    let mapInit = false;
+    const openMapNow = () => {
+      if (!mapInit) {
+        mapInit = true;
+        initRouteMap('localRouteMap', null, 'fitLocalMapBtn', mapStops, { routeColor: lineColor });
+      } else if (state.activeRouteMap) {
+        setTimeout(() => state.activeRouteMap.invalidateSize(), 50);
+      }
+    };
+    wireDetailSubTabs(pane, prefix, openMapNow);
+    if (startTab === 'map') openMapNow();
   }
 
   $('localResultsList').addEventListener('click', (e) => {
