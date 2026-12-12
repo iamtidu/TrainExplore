@@ -74,6 +74,21 @@
     $('localClockInput').value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   }
 
+  const UI_STATE_KEY = 'rail_explore_ui_state';
+  function loadUiState() {
+    try {
+      return JSON.parse(sessionStorage.getItem(UI_STATE_KEY) || '{}');
+    } catch (_) {
+      return {};
+    }
+  }
+  function saveUiState(patch) {
+    try {
+      const cur = loadUiState();
+      sessionStorage.setItem(UI_STATE_KEY, JSON.stringify({ ...cur, ...patch }));
+    } catch (_) {}
+  }
+
   function switchTab(tabName) {
     document.querySelectorAll('.tab-btn').forEach((b) => {
       const active = b.dataset.tab === tabName;
@@ -83,11 +98,31 @@
     document.querySelectorAll('.tab-panel').forEach((p) => {
       p.classList.toggle('active', p.id === `tab-${tabName}`);
     });
+    saveUiState({ activeTab: tabName });
+    if (state.activeRouteMap) {
+      setTimeout(() => state.activeRouteMap.invalidateSize(), 60);
+    }
   }
 
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
+
+  // Restore saved tab & inputs immediately on load so refresh stays in place
+  (() => {
+    const saved = loadUiState();
+    if (saved.activeTab && ['trains', 'fromto', 'local'].includes(saved.activeTab)) {
+      switchTab(saved.activeTab);
+    }
+    if (saved.ftFrom && $('ftFromInput')) $('ftFromInput').value = saved.ftFrom;
+    if (saved.ftTo && $('ftToInput')) $('ftToInput').value = saved.ftTo;
+    if (saved.ftDate && $('ftDateInput')) $('ftDateInput').value = saved.ftDate;
+    if (saved.ftMaxTrains && $('ftMaxTrains')) $('ftMaxTrains').value = saved.ftMaxTrains;
+    if (saved.localFrom && $('localFromInput')) $('localFromInput').value = saved.localFrom;
+    if (saved.localTo && $('localToInput')) $('localToInput').value = saved.localTo;
+    if (typeof saved.onlyLiveNow === 'boolean' && $('onlyLiveNowCheck')) $('onlyLiveNowCheck').checked = saved.onlyLiveNow;
+    if (saved.localClock && $('localClockInput')) $('localClockInput').value = saved.localClock;
+  })();
 
   function setProgress(pct) {
     const bar = $('loadingProgress');
@@ -124,13 +159,35 @@
         const routesJson = await routesRes.json();
         state.intercityRoutes = routesJson.routes || {};
       }
-      if (state.selectedTrainNo && !state.selectedTrainNo.startsWith('LOCAL:')) {
+      const savedUi = loadUiState();
+      const restoreSubTab = (paneId) => {
+        const sub = savedUi[`subtab_${paneId}`];
+        if (!sub) return;
+        const btn = $(paneId)?.querySelector(`.detail-tab-btn[data-subtab="${sub}"]`);
+        if (btn && !btn.classList.contains('active')) btn.click();
+      };
+
+      if (savedUi.selectedTrainNo && state.trains.some((t) => t.train_no === savedUi.selectedTrainNo)) {
+        showTrainDetail(savedUi.selectedTrainNo, 'trainDetailPane');
+        restoreSubTab('trainDetailPane');
+      } else if (state.selectedTrainNo && !state.selectedTrainNo.startsWith('LOCAL:')) {
         showTrainDetail(state.selectedTrainNo, 'trainDetailPane');
       } else if (state.trains.length) {
         const pool = state.trains.filter((t) => (t.popularity || 0) >= 300 && t.coach_position && state.intercityRoutes[t.train_no]);
         const pickFrom = pool.length ? pool : state.trains;
         const randomTrain = pickFrom[Math.floor(Math.random() * pickFrom.length)];
         if (randomTrain) showTrainDetail(randomTrain.train_no, 'trainDetailPane');
+      }
+
+      if (savedUi.ftFrom && savedUi.ftTo) {
+        renderFromToResults();
+        if (savedUi.ftSelectedConnIdx !== null && savedUi.ftSelectedConnIdx !== undefined && state.ftConnections[savedUi.ftSelectedConnIdx]) {
+          showConnectionDetail(savedUi.ftSelectedConnIdx);
+          restoreSubTab('ftDetailPane');
+        } else if (savedUi.ftSelectedTrainNo) {
+          showTrainDetail(savedUi.ftSelectedTrainNo, 'ftDetailPane');
+          restoreSubTab('ftDetailPane');
+        }
       }
 
       setProgress(80);
@@ -149,7 +206,12 @@
       for (const c of state.local.calendars) state.localCalendarMap.set(c.id, c);
 
       populateLocalFilters();
+      if (savedUi.localLine && $('localLineSelect')) $('localLineSelect').value = savedUi.localLine;
       renderLocalResults();
+      if (savedUi.selectedTripKey) {
+        showLocalTripDetail(savedUi.selectedTripKey);
+        restoreSubTab('localDetailPane');
+      }
 
       setProgress(100);
       setTimeout(() => $('loadingBanner').classList.add('hidden'), 250);
@@ -515,6 +577,7 @@
         const target = btn.dataset.subtab;
         pane.querySelectorAll('.detail-tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
         pane.querySelectorAll('.detail-tab-panel').forEach((p) => p.classList.toggle('active', p.id === `${prefix}-subtab-${target}`));
+        if (pane.id) saveUiState({ [`subtab_${pane.id}`]: target });
         if (target === 'map') {
           onMapOpen();
         }
@@ -524,6 +587,8 @@
 
   function showTrainDetail(trainNo, paneId = 'trainDetailPane') {
     state.selectedTrainNo = trainNo;
+    if (paneId === 'trainDetailPane') saveUiState({ selectedTrainNo: trainNo });
+    else if (paneId === 'ftDetailPane') saveUiState({ ftSelectedTrainNo: trainNo, ftSelectedConnIdx: null });
     const fab = $('floatingMapBtn');
     if (fab) fab.href = `atlas.html?train=${encodeURIComponent(trainNo)}`;
     const t = state.trains.find((x) => x.train_no === trainNo);
@@ -1774,6 +1839,7 @@
   function showConnectionDetail(connIdx) {
     const conn = state.ftConnections[connIdx];
     if (!conn) return;
+    saveUiState({ ftSelectedConnIdx: connIdx, ftSelectedTrainNo: null });
     document.querySelectorAll('#ftResultsList .result-item').forEach((el) => {
       el.classList.toggle('selected', Number(el.dataset.connIdx) === connIdx);
     });
@@ -1888,6 +1954,12 @@
   function renderFromToResults() {
     const fromCodes = resolveStationCodes($('ftFromInput').value);
     const toCodes = resolveStationCodes($('ftToInput').value);
+    saveUiState({
+      ftFrom: $('ftFromInput').value,
+      ftTo: $('ftToInput').value,
+      ftDate: $('ftDateInput').value,
+      ftMaxTrains: $('ftMaxTrains')?.value || '3',
+    });
     const listEl = $('ftResultsList');
 
     if (!fromCodes || !toCodes || !fromCodes.size || !toCodes.size) {
@@ -2216,6 +2288,13 @@
   function renderLocalResults() {
     if (!state.local) return;
     const lineId = $('localLineSelect').value ? Number($('localLineSelect').value) : null;
+    saveUiState({
+      localLine: $('localLineSelect').value,
+      localFrom: $('localFromInput').value,
+      localTo: $('localToInput').value,
+      onlyLiveNow: $('onlyLiveNowCheck').checked,
+      localClock: $('localClockInput').value,
+    });
     const fromIds = matchLocalStationIds($('localFromInput').value);
     const toIds = matchLocalStationIds($('localToInput').value);
     const onlyLive = $('onlyLiveNowCheck').checked;
@@ -2293,6 +2372,7 @@
 
   function showLocalTripDetail(tripKey) {
     state.selectedTripKey = tripKey;
+    saveUiState({ selectedTripKey: tripKey });
     const [id, calStr] = tripKey.split('|');
     const calId = Number(calStr);
     const trip = state.local.trips.find((t) => t.id === id && t.calendar_id === calId);
