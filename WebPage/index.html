@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rail Explorer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="styles.css?v=39" />
+</head>
+<body>
+  <header class="app-header">
+    <nav class="tab-bar" role="tablist" aria-label="Primary Navigation">
+      <div class="nav-brand" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="3" width="16" height="16" rx="3"></rect>
+          <path d="M4 11h16"></path>
+          <path d="M12 3v8"></path>
+          <path d="M8 19l-2 3"></path>
+          <path d="M18 22l-2-3"></path>
+          <circle cx="8.5" cy="15" r="1"></circle>
+          <circle cx="15.5" cy="15" r="1"></circle>
+        </svg>
+        <span>Rail Explorer</span>
+      </div>
+      <div class="nav-search-wrap">
+        <div class="nav-search">
+          <input type="text" id="trainSearchInput" placeholder="Search train no. or name (e.g. 12951, Rajdhani)..." autocomplete="off" />
+          <button class="clear-btn" id="clearTrainSearch" title="Clear search" aria-label="Clear train search">&times;</button>
+        </div>
+        <div id="navSearchDropdown" class="nav-autocomplete hidden"></div>
+      </div>
+      <div class="nav-pills">
+        <button class="tab-btn active" data-tab="trains" role="tab" aria-selected="true">
+          Search Train
+        </button>
+        <button class="tab-btn" data-tab="fromto" role="tab" aria-selected="false">
+          From → To
+        </button>
+        <button class="tab-btn" data-tab="local" role="tab" aria-selected="false">
+          Local / Metro Live
+        </button>
+      </div>
+    </nav>
+  </header>
+
+  <div id="loadingBanner" class="loading-banner" role="status" aria-live="polite">
+    <div class="loading-top">
+      <div class="spinner"></div>
+      <span id="loadingText">Loading train &amp; station databases...</span>
+    </div>
+    <div class="progress-track">
+      <div class="progress-fill" id="loadingProgress"></div>
+    </div>
+  </div>
+
+  <main class="container">
+    <!-- TAB 1: SEARCH TRAINS -->
+    <section id="tab-trains" class="tab-panel active">
+      <div class="split-layout">
+        <div class="results-pane" id="trainRouteSidePane">
+          <div class="pane-header">
+            <span>Route &amp; Stoppages</span>
+            <span class="hint" id="sideRouteMeta">—</span>
+          </div>
+          <div id="trainSideRouteBody" class="results-list" style="padding: 16px;">
+            <div class="empty-state"><p>Loading route...</p></div>
+          </div>
+        </div>
+
+        <div class="detail-pane" id="trainDetailPane">
+          <div class="empty-state">
+            <div class="empty-icon">🚆</div>
+            <h3>Loading Train...</h3>
+            <p>Preparing train details, coach layout, and route map.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: FROM -> TO STATION SEARCH -->
+    <section id="tab-fromto" class="tab-panel">
+      <div class="search-card">
+        <div class="search-row">
+          <div class="input-group grow">
+            <label for="ftFromInput">From Station</label>
+            <div class="ac-input-wrap">
+              <input type="text" id="ftFromInput" placeholder="e.g. NDLS, New Delhi, MMCT, HWH..." autocomplete="off" />
+              <div id="ftFromDropdown" class="station-ac hidden"></div>
+            </div>
+          </div>
+          <div class="input-group btn-group">
+            <button id="swapFtBtn" class="btn-icon" title="Swap From & To" aria-label="Swap stations">⇄</button>
+          </div>
+          <div class="input-group grow">
+            <label for="ftToInput">To Station</label>
+            <div class="ac-input-wrap">
+              <input type="text" id="ftToInput" placeholder="e.g. BPL, CSTM, SBC, MBNR..." autocomplete="off" />
+              <div id="ftToDropdown" class="station-ac hidden"></div>
+            </div>
+          </div>
+          <div class="input-group">
+            <label for="ftDateInput">Journey Date (Optional)</label>
+            <input type="date" id="ftDateInput" />
+          </div>
+          <div class="input-group btn-group">
+            <button id="ftSearchBtn" class="btn-secondary">Find Trains</button>
+          </div>
+        </div>
+        <datalist id="allStationDatalist"></datalist>
+      </div>
+
+      <div class="split-layout">
+        <div class="results-pane">
+          <div class="pane-header">
+            <span id="ftResultCount">Enter From &amp; To stations</span>
+            <span class="hint">Sorted by departure time</span>
+          </div>
+          <div id="ftResultsList" class="results-list">
+            <div class="empty-state"><p>Enter origin and destination stations above to find all connecting trains.</p></div>
+          </div>
+        </div>
+
+        <div class="detail-pane" id="ftDetailPane">
+          <div class="empty-state">
+            <div class="empty-icon">🚆</div>
+            <h3>Select a Train</h3>
+            <p>Click any matching train to view its full route, stoppages, coach layout, and map.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: LOCAL / METRO FINDER & LIVE TRACKER -->
+    <section id="tab-local" class="tab-panel">
+      <div class="search-card">
+        <div class="search-row">
+          <div class="input-group">
+            <label for="localLineSelect">Metro / Suburban Line</label>
+            <select id="localLineSelect">
+              <option value="">All Lines</option>
+            </select>
+          </div>
+          <div class="input-group grow">
+            <label for="localFromInput">From Station</label>
+            <input type="text" id="localFromInput" placeholder="Origin station or code..." list="localStationDatalist" autocomplete="off" />
+          </div>
+          <div class="input-group btn-group">
+            <button id="swapLocalBtn" class="btn-icon" title="Swap From & To" aria-label="Swap origin and destination">⇄</button>
+          </div>
+          <div class="input-group grow">
+            <label for="localToInput">To Station</label>
+            <input type="text" id="localToInput" placeholder="Destination station..." list="localStationDatalist" autocomplete="off" />
+          </div>
+          <div class="input-group">
+            <label for="localClockInput">Reference Time</label>
+            <input type="time" id="localClockInput" />
+          </div>
+          <div class="input-group btn-group">
+            <button id="localNowBtn" class="btn-secondary" title="Reset to current time">Now</button>
+          </div>
+          <div class="input-group checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="onlyLiveNowCheck" />
+              <span>Running Now Only</span>
+            </label>
+          </div>
+        </div>
+        <datalist id="localStationDatalist"></datalist>
+      </div>
+
+      <div class="split-layout">
+        <div class="results-pane">
+          <div class="pane-header">
+            <span id="localResultCount">0 trips</span>
+            <span class="hint">Live trips sorted first</span>
+          </div>
+          <div id="localResultsList" class="results-list"></div>
+        </div>
+
+        <div class="detail-pane" id="localDetailPane">
+          <div class="empty-state">
+            <div class="empty-icon">📍</div>
+            <h3>Select a Local / Metro Trip</h3>
+            <p>View stop-by-stop arrival/departure times, cumulative distance, running days, and live estimated train position.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <a id="floatingMapBtn" href="atlas.html" target="_blank" rel="noopener" class="floating-map-fab" title="Open Route Map in New Tab (Drag to move)" aria-label="Open Route Map in New Tab">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"></polygon>
+      <line x1="9" y1="3" x2="9" y2="18"></line>
+      <line x1="15" y1="6" x2="15" y2="21"></line>
+    </svg>
+  </a>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="app.js?v=39"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "source_apk": "Where_is_My_Train_com.whereismytrain.android.apk",
+  "data_version": "7.3.2",
+  "data_timestamp_millis": 1789420322226,
+  "class_codes": [
+    "2A",
+    "3A",
+    "SL",
+    "GN",
+    "1A",
+    "2S",
+    "CC",
+    "3E",
+    "FC",
+    "EC",
+    "EA"
+  ],
+  "counts": {
+    "trains": 13636,
+    "extra_coach_positions_only": 444,
+    "stations": 10113,
+    "local_lines": 51,
+    "local_stations": 815,
+    "local_trips": 31352,
+    "local_stop_time_patterns": 1589
+  }
+}

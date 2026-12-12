@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rail Atlas — Enterprise Train &amp; Platform Map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="atlas.css?v=10" />
+</head>
+<body>
+  <div id="atlasMap" class="atlas-map"></div>
+
+  <!-- Unified Top Floating Bar: Home | Train Search | From -> To + Date | Layers -->
+  <header class="atlas-top-bar">
+    <div class="top-left-group">
+      <a href="index.html" class="brand-pill" title="Back to Home">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"></path>
+          <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"></path>
+        </svg>
+        <span>Home</span>
+      </a>
+
+      <div class="search-pill-wrap">
+        <div class="search-pill">
+          <input
+            type="text"
+            id="atlasSearchInput"
+            placeholder="Search train no. or name..."
+            autocomplete="off"
+          />
+          <button id="atlasClearBtn" class="icon-btn" title="Clear" aria-label="Clear search">&times;</button>
+        </div>
+        <div id="atlasAutocomplete" class="autocomplete-menu hidden"></div>
+      </div>
+    </div>
+
+    <div class="ft-pill-bar">
+      <div class="ft-ac-wrap">
+        <input type="text" id="atlasFromInput" placeholder="From station..." autocomplete="off" />
+        <div id="atlasFromDd" class="autocomplete-menu hidden"></div>
+      </div>
+      <button id="atlasSwapBtn" class="icon-btn ft-swap" title="Swap From & To" aria-label="Swap stations">⇄</button>
+      <div class="ft-ac-wrap">
+        <input type="text" id="atlasToInput" placeholder="To station..." autocomplete="off" />
+        <div id="atlasToDd" class="autocomplete-menu hidden"></div>
+      </div>
+      <input type="date" id="atlasDateInput" class="ft-date" title="Journey Date (Optional)" />
+      <button id="atlasFindBtn" class="ft-find-btn">Find</button>
+    </div>
+
+    <div class="layers-wrap">
+      <button id="layersToggleBtn" class="glass-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+          <polyline points="2 17 12 22 22 17"></polyline>
+          <polyline points="2 12 12 17 22 12"></polyline>
+        </svg>
+        <span>Layers</span>
+      </button>
+      <div id="layersMenu" class="layers-menu hidden">
+        <div class="menu-title">Base Map (100% Free, No API Key)</div>
+        <label class="radio-row"><input type="radio" name="basemap" value="transparent" checked /> Transparent Liquid Glass</label>
+        <label class="radio-row"><input type="radio" name="basemap" value="dark" /> Dark Atlas (OSM)</label>
+        <label class="radio-row"><input type="radio" name="basemap" value="osm" /> OpenStreetMap Light</label>
+        <label class="radio-row"><input type="radio" name="basemap" value="topo" /> Terrain (OpenTopoMap)</label>
+      </div>
+    </div>
+  </header>
+
+  <!-- Bottom Left: Legend & Telemetry -->
+  <div class="floating-bottom-left glass-panel" id="atlasLegend">
+    <div class="legend-title">Route Legend</div>
+    <div class="legend-row"><span class="dot origin"></span> Origin Station</div>
+    <div class="legend-row"><span class="dot stop"></span> Stop &amp; Platform</div>
+    <div class="legend-row"><span class="dot dest"></span> Destination Station</div>
+    <div class="legend-row"><span class="line-swatch"></span> Active Train Route</div>
+  </div>
+
+  <!-- Right Floating Drawer: Train Route, Platforms & Coaches -->
+  <aside id="atlasDrawer" class="atlas-drawer glass-panel hidden">
+    <div class="drawer-header">
+      <div class="drawer-title-group">
+        <div class="drawer-badges">
+          <span id="drawerTrainNo" class="code-badge">—</span>
+          <span id="drawerTrainType" class="type-badge">—</span>
+        </div>
+        <h2 id="drawerTrainName">Select a Train</h2>
+        <div id="drawerSubMeta" class="drawer-submeta">—</div>
+      </div>
+      <button id="drawerCloseBtn" class="icon-btn" title="Close panel" aria-label="Close drawer">&times;</button>
+    </div>
+
+    <div class="drawer-tabs">
+      <button class="dtab-btn active" data-dtab="route">Route &amp; Stops</button>
+      <button class="dtab-btn" data-dtab="info">Train &amp; Coaches</button>
+    </div>
+
+    <div id="dtab-route" class="dtab-panel active">
+      <div class="drawer-toolbar">
+        <button id="drawerFitBtn" class="mini-btn">Fit Route</button>
+        <span id="drawerDistBadge" class="dist-badge"></span>
+      </div>
+      <ul id="drawerTimeline" class="atlas-timeline"></ul>
+    </div>
+
+    <div id="dtab-info" class="dtab-panel">
+      <div id="drawerInfoBody" class="drawer-info-body"></div>
+    </div>
+  </aside>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="atlas.js?v=9"></script>
+</body>
+</html>
