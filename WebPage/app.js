@@ -14,6 +14,7 @@
     selectedStationCode: null,
     selectedTripKey: null,
     activeRouteMap: null,
+    routeMaps: {},
     ftConnections: [],
   };
 
@@ -89,6 +90,24 @@
     } catch (_) {}
   }
 
+  function destroyRouteMap(containerId) {
+    if (state.routeMaps[containerId]) {
+      try { state.routeMaps[containerId].remove(); } catch (_) {}
+      delete state.routeMaps[containerId];
+    }
+  }
+
+  function refreshRouteMap(containerId) {
+    const m = state.routeMaps[containerId];
+    if (!m) return;
+    setTimeout(() => {
+      try {
+        m.invalidateSize();
+        if (m._fitRouteFn) m._fitRouteFn();
+      } catch (_) {}
+    }, 60);
+  }
+
   function switchTab(tabName) {
     document.querySelectorAll('.tab-btn').forEach((b) => {
       const active = b.dataset.tab === tabName;
@@ -99,8 +118,12 @@
       p.classList.toggle('active', p.id === `tab-${tabName}`);
     });
     saveUiState({ activeTab: tabName });
-    if (state.activeRouteMap) {
-      setTimeout(() => state.activeRouteMap.invalidateSize(), 60);
+    const panel = $(`tab-${tabName}`);
+    if (panel) {
+      Object.keys(state.routeMaps).forEach((cid) => {
+        const el = $(cid);
+        if (el && panel.contains(el)) refreshRouteMap(cid);
+      });
     }
   }
 
@@ -183,10 +206,10 @@
         renderFromToResults();
         if (savedUi.ftSelectedConnIdx !== null && savedUi.ftSelectedConnIdx !== undefined && state.ftConnections[savedUi.ftSelectedConnIdx]) {
           showConnectionDetail(savedUi.ftSelectedConnIdx);
-          restoreSubTab('ftDetailPane');
+          if (savedUi.activeTab === 'fromto') restoreSubTab('ftDetailPane');
         } else if (savedUi.ftSelectedTrainNo) {
           showTrainDetail(savedUi.ftSelectedTrainNo, 'ftDetailPane');
-          restoreSubTab('ftDetailPane');
+          if (savedUi.activeTab === 'fromto') restoreSubTab('ftDetailPane');
         }
       }
 
@@ -210,7 +233,7 @@
       renderLocalResults();
       if (savedUi.selectedTripKey) {
         showLocalTripDetail(savedUi.selectedTripKey);
-        restoreSubTab('localDetailPane');
+        if (savedUi.activeTab === 'local') restoreSubTab('localDetailPane');
       }
 
       setProgress(100);
@@ -430,10 +453,7 @@
   }
 
   function initRouteMap(containerId, stripId, fitBtnId, mapStops, options = {}) {
-    if (state.activeRouteMap) {
-      state.activeRouteMap.remove();
-      state.activeRouteMap = null;
-    }
+    destroyRouteMap(containerId);
 
     const validStops = mapStops.filter((s) => typeof s.lat === 'number' && typeof s.lng === 'number' && (s.lat !== 0 || s.lng !== 0));
     const container = $(containerId);
@@ -449,6 +469,7 @@
     }
 
     const map = L.map(containerId, { zoomControl: true });
+    state.routeMaps[containerId] = map;
     state.activeRouteMap = map;
 
     const TransparentInkLayer = L.GridLayer.extend({
@@ -541,11 +562,16 @@
       markers.push({ marker, s });
     });
 
-    map.fitBounds(poly.getBounds(), { padding: [28, 28] });
+    map._fitRouteFn = () => map.fitBounds(poly.getBounds(), { padding: [28, 28] });
+    map._fitRouteFn();
+    setTimeout(() => {
+      map.invalidateSize();
+      map._fitRouteFn();
+    }, 80);
 
     const fitBtn = $(fitBtnId);
     if (fitBtn) {
-      fitBtn.addEventListener('click', () => map.fitBounds(poly.getBounds(), { padding: [28, 28] }));
+      fitBtn.addEventListener('click', () => map._fitRouteFn());
     }
 
     const strip = $(stripId);
@@ -829,8 +855,8 @@
       if (!mapInitialized) {
         mapInitialized = true;
         initRouteMap(`${prefix}-trainRouteMap`, `${prefix}-trainMapStrip`, `${prefix}-fitTrainMapBtn`, mapStops);
-      } else if (state.activeRouteMap) {
-        setTimeout(() => state.activeRouteMap.invalidateSize(), 50);
+      } else {
+        refreshRouteMap(`${prefix}-trainRouteMap`);
       }
     };
     wireDetailSubTabs(pane, prefix, openMapNow);
@@ -971,8 +997,8 @@
       if (!mapInitialized) {
         mapInitialized = true;
         initRouteMap('trainRouteMap', 'trainMapStrip', 'fitTrainMapBtn', mapStops);
-      } else if (state.activeRouteMap) {
-        setTimeout(() => state.activeRouteMap.invalidateSize(), 50);
+      } else {
+        refreshRouteMap('trainRouteMap');
       }
     });
   }
@@ -1712,10 +1738,7 @@
   }
 
   function initConnectionMap(containerId, fitBtnId, conn) {
-    if (state.activeRouteMap) {
-      state.activeRouteMap.remove();
-      state.activeRouteMap = null;
-    }
+    destroyRouteMap(containerId);
     const container = $(containerId);
     if (!container || typeof L === 'undefined') return;
 
@@ -1732,6 +1755,7 @@
     }
 
     const map = L.map(containerId, { zoomControl: true });
+    state.routeMaps[containerId] = map;
     state.activeRouteMap = map;
 
     const TransparentInkLayer = L.GridLayer.extend({
@@ -1833,9 +1857,14 @@
 
     if (allBounds.length) {
       const bounds = L.latLngBounds(allBounds);
-      map.fitBounds(bounds, { padding: [36, 36] });
+      map._fitRouteFn = () => map.fitBounds(bounds, { padding: [36, 36] });
+      map._fitRouteFn();
+      setTimeout(() => {
+        map.invalidateSize();
+        map._fitRouteFn();
+      }, 80);
       const fitBtn = $(fitBtnId);
-      if (fitBtn) fitBtn.addEventListener('click', () => map.fitBounds(bounds, { padding: [36, 36] }));
+      if (fitBtn) fitBtn.addEventListener('click', () => map._fitRouteFn());
     }
   }
 
@@ -1946,8 +1975,8 @@
       if (!connMapInit) {
         connMapInit = true;
         initConnectionMap('ftConnectionMap', 'fitConnMapBtn', conn);
-      } else if (state.activeRouteMap) {
-        setTimeout(() => state.activeRouteMap.invalidateSize(), 50);
+      } else {
+        refreshRouteMap('ftConnectionMap');
       }
     };
     wireDetailSubTabs(pane, prefix, openConnMapNow);
@@ -2511,8 +2540,8 @@
       if (!mapInit) {
         mapInit = true;
         initRouteMap('localRouteMap', null, 'fitLocalMapBtn', mapStops, { routeColor: lineColor });
-      } else if (state.activeRouteMap) {
-        setTimeout(() => state.activeRouteMap.invalidateSize(), 50);
+      } else {
+        refreshRouteMap('localRouteMap');
       }
     };
     wireDetailSubTabs(pane, prefix, openMapNow);
