@@ -167,15 +167,15 @@
         if (btn && !btn.classList.contains('active')) btn.click();
       };
 
-      if (savedUi.selectedTrainNo && state.trains.some((t) => t.train_no === savedUi.selectedTrainNo)) {
-        showTrainDetail(savedUi.selectedTrainNo, 'trainDetailPane');
-        restoreSubTab('trainDetailPane');
-      } else if (state.selectedTrainNo && !state.selectedTrainNo.startsWith('LOCAL:')) {
+      if (state.selectedTrainNo && !state.selectedTrainNo.startsWith('LOCAL:')) {
         showTrainDetail(state.selectedTrainNo, 'trainDetailPane');
       } else if (state.trains.length) {
         const pool = state.trains.filter((t) => (t.popularity || 0) >= 300 && t.coach_position && state.intercityRoutes[t.train_no]);
         const pickFrom = pool.length ? pool : state.trains;
-        const randomTrain = pickFrom[Math.floor(Math.random() * pickFrom.length)];
+        const freshPool = pickFrom.length > 1 && savedUi.selectedTrainNo
+          ? pickFrom.filter((t) => t.train_no !== savedUi.selectedTrainNo)
+          : pickFrom;
+        const randomTrain = freshPool[Math.floor(Math.random() * freshPool.length)];
         if (randomTrain) showTrainDetail(randomTrain.train_no, 'trainDetailPane');
       }
 
@@ -760,8 +760,8 @@
     const pane = $(paneId);
     const prefix = paneId;
     const isMainTrainTab = paneId === 'trainDetailPane';
-    const prevTab = pane.querySelector('.detail-tab-btn.active')?.dataset.subtab || 'info';
-    const startTab = (prevTab === 'map' || (prevTab === 'route' && !isMainTrainTab)) ? prevTab : 'info';
+    const prevTab = pane.querySelector('.detail-tab-btn.active')?.dataset.subtab || (isMainTrainTab ? 'map' : 'info');
+    const startTab = (prevTab === 'map' || prevTab === 'info' || (prevTab === 'route' && !isMainTrainTab)) ? prevTab : (isMainTrainTab ? 'map' : 'info');
 
     if (isMainTrainTab) {
       const sideMeta = $('sideRouteMeta');
@@ -783,9 +783,12 @@
             <button class="chip" id="${prefix}-copyTrainBtn">Copy Details</button>
           </div>
           <div class="detail-tabs" role="tablist">
-            <button class="detail-tab-btn ${startTab === 'info' ? 'active' : ''}" data-subtab="info" role="tab">1. Train Info</button>
-            ${isMainTrainTab ? '' : `<button class="detail-tab-btn ${startTab === 'route' ? 'active' : ''}" data-subtab="route" role="tab">2. Route &amp; Stoppages (${mapStops.length})</button>`}
-            <button class="detail-tab-btn ${startTab === 'map' ? 'active' : ''}" data-subtab="map" role="tab">${isMainTrainTab ? '2' : '3'}. Route on Map</button>
+            ${isMainTrainTab
+              ? `<button class="detail-tab-btn ${startTab === 'map' ? 'active' : ''}" data-subtab="map" role="tab">1. Route on Map</button>
+                 <button class="detail-tab-btn ${startTab === 'info' ? 'active' : ''}" data-subtab="info" role="tab">2. Train Info</button>`
+              : `<button class="detail-tab-btn ${startTab === 'info' ? 'active' : ''}" data-subtab="info" role="tab">1. Train Info</button>
+                 <button class="detail-tab-btn ${startTab === 'route' ? 'active' : ''}" data-subtab="route" role="tab">2. Route &amp; Stoppages (${mapStops.length})</button>
+                 <button class="detail-tab-btn ${startTab === 'map' ? 'active' : ''}" data-subtab="map" role="tab">3. Route on Map</button>`}
           </div>
         </div>
       </div>

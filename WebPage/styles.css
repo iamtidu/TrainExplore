@@ -1289,6 +1289,19 @@ body {
     max-height: 440px;
   }
 
+  #tab-trains .split-layout {
+    display: flex;
+    flex-direction: column;
+  }
+
+  #tab-trains #trainDetailPane {
+    order: 1;
+  }
+
+  #tab-trains #trainRouteSidePane {
+    order: 2;
+  }
+
   .route-map-box {
     height: 320px;
     min-height: 280px;
