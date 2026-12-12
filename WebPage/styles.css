@@ -1321,29 +1321,51 @@ body {
   }
 
   .search-card {
-    padding: 14px;
+    padding: 10px 12px;
+    border-radius: 16px;
+    margin-bottom: 10px;
   }
 
   .search-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .search-card .input-group label:not(.checkbox-label) {
+    display: none;
   }
 
   .input-group,
   .input-group.grow {
     min-width: 0;
-    width: 100%;
-    flex: none;
+    flex: 1 1 calc(50% - 24px);
+    width: auto;
   }
 
-  .btn-group {
-    width: 100%;
+  .input-group.btn-group {
+    flex: 0 0 auto;
+    width: auto;
   }
 
+  .input-group input[type="text"],
+  .input-group input[type="time"],
+  .input-group input[type="date"],
+  .input-group select,
   .btn-group .btn-secondary,
   .btn-group .btn-icon {
-    width: 100%;
+    height: 36px;
+  }
+
+  .btn-group .btn-icon {
+    width: 36px;
+    padding: 0;
+  }
+
+  .btn-group .btn-secondary {
+    width: auto;
+    padding: 0 14px;
   }
 
   .detail-pane {

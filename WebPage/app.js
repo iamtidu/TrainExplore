@@ -89,20 +89,20 @@
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  function setProgress(pct, text) {
-    $('loadingProgress').style.width = `${pct}%`;
-    $('loadingText').textContent = text;
+  function setProgress(pct) {
+    const bar = $('loadingProgress');
+    if (bar) bar.style.width = `${pct}%`;
   }
 
   // Load JSON datasets
   async function loadAllData() {
     try {
-      setProgress(15, 'Loading metadata...');
+      setProgress(15);
       const metaRes = await fetch('../train_data/metadata.json');
       if (!metaRes.ok) throw new Error(`HTTP ${metaRes.status} loading metadata.json`);
       state.meta = await metaRes.json();
 
-      setProgress(40, 'Loading 13,636 trains & 10,113 stations...');
+      setProgress(40);
       const [trainsRes, stationsRes] = await Promise.all([
         fetch('../train_data/trains.json'),
         fetch('../train_data/stations.json'),
@@ -118,7 +118,7 @@
 
       populateAllStationDatalist();
 
-      setProgress(60, 'Loading 13,636 intercity train routes & stoppages...');
+      setProgress(60);
       const routesRes = await fetch('../train_data/intercity_routes.json');
       if (routesRes.ok) {
         const routesJson = await routesRes.json();
@@ -133,7 +133,7 @@
         if (randomTrain) showTrainDetail(randomTrain.train_no, 'trainDetailPane');
       }
 
-      setProgress(80, 'Loading 31,352 local & metro schedules...');
+      setProgress(80);
       const localRes = await fetch('../train_data/local_transit_schedule.json');
       state.local = await localRes.json();
 
@@ -151,10 +151,11 @@
       populateLocalFilters();
       renderLocalResults();
 
-      setProgress(100, 'Ready');
+      setProgress(100);
       setTimeout(() => $('loadingBanner').classList.add('hidden'), 250);
     } catch (err) {
-      $('loadingText').textContent = `Failed to load JSON data: ${err.message}. Run a local HTTP server from D:\\vibe coding\\trainapp and open /WebPage/index.html.`;
+      const banner = $('loadingBanner');
+      if (banner) banner.textContent = `Failed to load data: ${err.message}`;
       console.error(err);
     }
   }
